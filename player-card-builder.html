@@ -144,9 +144,9 @@ fieldset.hidden{display:none}
 .commit.hidden{display:none}
 .footer{flex-shrink:0;height:64px;display:flex;align-items:center;justify-content:center;background:#0b0b0b;border-top:1px solid #2a2a2a}
 .footer{gap:14px;padding:0 24px}
-.media .footer{position:absolute;left:0;right:0;bottom:0;z-index:3;height:60px;background:rgba(11,11,11,.88);border-top:1px solid rgba(255,255,255,.12)}
-.media .footer.archfill{border-top:0}
-.media .footer .b{font-size:26px}
+.wphoto .footer{position:absolute;left:0;right:0;bottom:0;z-index:3;height:52px;padding:0 16px;background:rgba(11,11,11,.88);border-top:1px solid rgba(255,255,255,.12)}
+.wphoto .footer.archfill{border-top:0}
+.wphoto .footer .b{font-size:22px}
 .footer .k{font-size:11px;font-weight:700;letter-spacing:.26em;text-transform:uppercase;color:var(--accent)}
 .footer .b{font-family:'Anton',Impact,sans-serif;font-size:24px;line-height:1;letter-spacing:.08em;text-transform:uppercase;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
@@ -550,7 +550,6 @@ fieldset.hidden{display:none}
             <img id="img" alt="">
             <div class="empty" id="empty">Upload an image</div>
             <div class="num" id="num"><span data-t="number"></span></div>
-            <div class="footer" id="footer"><span class="b" data-t="archetype"></span></div>
           </div>
           <div class="ident">
             <div class="name" data-t="name"></div>
@@ -566,6 +565,7 @@ fieldset.hidden{display:none}
         </div>
         <div class="rating" id="rating"><span class="k" data-t="barLabel"></span><div class="track"><div class="fill"></div></div><span class="v" data-t="barValue"></span></div>
         <div class="commit" id="commit"><span class="l" data-t="commitLabel"></span><span class="b" data-t="commitTo"></span></div>
+        <div class="footer" id="footer"><span class="b" data-t="archetype"></span></div>
       </div>
 
       <div class="card face back" id="back">
@@ -601,6 +601,7 @@ fieldset.hidden{display:none}
           <div class="wphoto" id="mediaW">
             <svg class="sil" id="silW" viewBox="0 0 600 414" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
             <img id="imgW" alt="">
+            <div class="footer" id="footerW"><span class="b" data-t="archetype"></span></div>
           </div>
           <div class="wright">
             <div class="wident">
@@ -620,7 +621,6 @@ fieldset.hidden{display:none}
             <div class="rating" id="ratingW"><span class="k" data-t="barLabel"></span><div class="track"><div class="fill"></div></div><span class="v" data-t="barValue"></span></div>
             <div class="sblock" id="sblockW"><div class="h" data-t="statsHead"></div><div class="sgrid" id="sgridW"></div></div>
             <div class="notes"><div class="h" data-t="notesHead"></div><ul id="notesW"></ul></div>
-            <div class="footer" id="footerW"><span class="b" data-t="archetype"></span></div>
           </div>
         </div>
       </div>
