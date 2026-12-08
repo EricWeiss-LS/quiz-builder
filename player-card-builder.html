@@ -196,11 +196,9 @@ fieldset.hidden{display:none}
 .vitals.wvitals .cell{height:96px}
 .wright .rating{height:48px;border-top:0;border-bottom:1px solid #2a2a2a}
 .wright .sblock{padding:12px 24px 10px}
-.wright .notes{padding:12px 24px 12px 20px}
+.wright .notes{padding:12px 24px 14px 20px;--nfs:14px;--nmax:22px}
 .wright .notes:before{top:12px;bottom:12px}
 .wright .notes .h{margin-bottom:4px}
-.wright .notes li{padding:5px 0 5px 18px;font-size:14px;line-height:1.3}
-.wright .notes li:before{top:10px;width:7px;height:7px}
 .wright .footer{height:48px}
 /* ---------- Wide: badges + meters ---------- */
 .bm{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));border-bottom:1px solid #2a2a2a;flex-shrink:0}
@@ -277,13 +275,13 @@ fieldset.hidden{display:none}
 .sgrid .c{display:flex;flex-direction:column;gap:3px;min-width:0}
 .sgrid .v{font-family:'Anton',Impact,sans-serif;font-size:26px;line-height:1;white-space:nowrap}
 .sgrid .k{font-size:10px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:#a8a8a8;white-space:nowrap}
-.notes{flex-grow:1;min-height:0;padding:16px 24px 36px 20px;overflow:hidden;position:relative}
+.notes{flex-grow:1;min-height:0;padding:16px 24px 24px 20px;overflow:hidden;position:relative;display:flex;flex-direction:column;--nfs:15px;--nmax:24px}
 .notes:before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:4px;background:var(--accent)}
-.notes .h{font-size:11px;font-weight:700;letter-spacing:.26em;text-transform:uppercase;color:#a8a8a8;margin:0 0 8px 12px;display:flex;justify-content:space-between;align-items:baseline}
+.notes .h{flex-shrink:0;font-size:11px;font-weight:700;letter-spacing:.26em;text-transform:uppercase;color:#a8a8a8;margin:0 0 8px 12px;display:flex;justify-content:space-between;align-items:baseline}
 .notes .h .more{font-size:10px;letter-spacing:.14em;color:#6f6f6f}
-.notes ul{list-style:none;margin:0;padding:0 0 0 12px}
-.notes li{position:relative;padding:8px 0 8px 18px;font-size:15px;line-height:1.35;font-weight:500;color:#ededed}
-.notes li:before{content:"";position:absolute;left:0;top:14px;width:8px;height:8px;background:var(--accent)}
+.notes ul{list-style:none;margin:0;padding:0 0 0 12px;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;justify-content:space-evenly}
+.notes li{position:relative;padding:.3em 0 .3em 1.25em;font-size:var(--nfs);line-height:1.3;font-weight:500;color:#ededed;flex:0 0 auto}
+.notes li:before{content:"";position:absolute;left:0;top:.65em;width:.55em;height:.55em;background:var(--accent)}
 .notes li.more{color:#8f8f8f;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;padding-left:0}
 .notes li.more:before{display:none}
 
@@ -795,6 +793,9 @@ fieldset.hidden{display:none}
       var sep = line.querySelector(".sep"); if (sep) sep.style.display = (state.posFull && hasMeta) ? "" : "none";
       var dots = line.querySelectorAll(".meta .dot"); if (dots[0]) dots[0].style.display = (state.height && state.weight) ? "" : "none";
     });
+    var bl = $("#clsDot2").parentNode, bd = bl.querySelectorAll(".dot");
+    bd[0].style.display = (state.posFull && (state.height || state.weight || state.cls)) ? "" : "none";
+    bd[1].style.display = (state.height && state.weight) ? "" : "none";
     var noArch = !(state.archetype || "").trim();
     $("#footer").classList.toggle("noarch", noArch); $("#footerW").classList.toggle("noarch", noArch);
     // wide front mirrors
@@ -867,12 +868,20 @@ fieldset.hidden{display:none}
       var items = Array.prototype.filter.call(ul.children, function(li){ return !li.classList.contains("more"); });
       items.forEach(function(li){ li.style.display = ""; });
       Array.prototype.forEach.call(ul.querySelectorAll("li.more"), function(li){ li.remove(); });
-      var limit = box.clientHeight - parseFloat(getComputedStyle(box).paddingBottom || 0) + 6;
+      var h = box.querySelector(".h"), tag = h && h.querySelector(".more"); if (tag) tag.remove();
+      if (!items.length) { ul.style.removeProperty("--nfs"); return; }
+      var cs = getComputedStyle(box), lo = 11, hi = parseFloat(cs.getPropertyValue("--nmax")) || 22;
+      function used(){ var t = 0; items.forEach(function(li){ if (li.style.display !== "none") t += li.offsetHeight; }); return t; }
+      function fits(fs){ ul.style.setProperty("--nfs", fs + "px"); return used() <= ul.clientHeight + 1; }
+      // largest size (half-point steps) at which every row fits the box
+      var best = lo; for (var a = lo, b = hi; b - a > .5;) { var m = (a + b) / 2; if (fits(m)) { best = m; a = m; } else b = m; }
+      if (fits(hi)) best = hi; else fits(best);
+      // at the floor, drop rows from the end until the rest fit and say how many are hidden
       var hidden = 0;
-      items.forEach(function(li){ if (li.offsetTop + li.offsetHeight > limit) { li.style.display = "none"; hidden++; } });
-      var h = box.querySelector(".h"), tag = h && h.querySelector(".more");
-      if (hidden) { if (!tag) { tag = document.createElement("span"); tag.className = "more"; h.appendChild(tag); } tag.textContent = "+" + hidden + " more"; }
-      else if (tag) tag.remove();
+      if (used() > ul.clientHeight + 1) {
+        for (var i = items.length - 1; i > 0 && used() > ul.clientHeight + 1; i--) { items[i].style.display = "none"; hidden++; }
+      }
+      if (hidden) { tag = document.createElement("span"); tag.className = "more"; tag.textContent = "+" + hidden + " more"; h.appendChild(tag); }
     });
   }
   // re-fit when the box changes size: font swap, badge art arriving, layout or count changes, window resize
