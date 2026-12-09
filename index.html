@@ -252,6 +252,10 @@
   .imp-load{ border-top:1px solid var(--rule); margin-top:16px; padding-top:14px; }
   .imp-load h3{ font-size:15px; margin:0 0 4px; }
   .imp-load .sub{ margin:0 0 10px; }
+  .job-row{ display:flex; align-items:flex-start; gap:12px; margin:-6px 0 18px; padding:12px; border:1px dashed var(--rule); border-radius:8px; }
+  .job-row .file-btn{ flex-shrink:0; }
+  .job-hint{ font-size:12px; line-height:1.45; color:var(--ink-soft); }
+  .job-hint code{ font-size:11px; }
   .file-btn{ display:inline-flex; align-items:center; font-weight:600; font-size:14px; color:var(--ink); border:1px solid var(--rule); border-radius:6px; padding:9px 14px; background:var(--field); cursor:pointer; margin:0; }
   .file-btn input{ position:absolute; width:1px; height:1px; opacity:0; }
   .file-btn:focus-within{ outline:2px solid var(--act); outline-offset:2px; }
@@ -333,6 +337,10 @@
   <section class="controls" aria-label="Card settings">
     <h1>Quiz Builder</h1>
     <p class="lede">Set a team once, pick a quiz type, then build the cards. Exports at 1080×1350.</p>
+    <div class="job-row">
+      <label class="file-btn"><input type="file" id="jobOpen" accept=".zip,.json,application/zip,application/x-zip-compressed,application/json,text/plain"> Open a saved job</label>
+      <span class="job-hint">Every zip the builder saves carries a <code>source.json</code>. Open the zip, or that file, to pick a set back up and fix it. Video clips are not stored; you re-add those.</span>
+    </div>
 
     <fieldset id="teamSec" class="collapsed">
       <legend><button type="button" class="sec-toggle" aria-expanded="false" data-sec="team">Team <span class="sec-sum" id="sumTeam"></span><span class="chev" aria-hidden="true"></span></button></legend>
@@ -676,6 +684,7 @@ ANGLE | A PNR going **away** from the 2 side</textarea>
       <div class="opt"><button id="pc_exportMp4">MP4</button><div class="d"><b>Study material</b>Shows the front card for 5 seconds, then flips to the back. Upload to a Concept for coaches to record over.</div></div>
       <div class="opt"><button id="pc_exportQuizFront">Quiz front</button><div class="d"><b>Quiz card (front)</b>Silhouette, no identity. Upload to a Concept with the player's name as the title.</div></div>
       <div class="opt"><button id="pc_exportQuizBack">Quiz back</button><div class="d"><b>Quiz card (back)</b>Silhouette, no identity or stats. Tendencies only.</div></div>
+      <div class="opt"><button id="pc_saveJob">Save card</button><div class="d"><b>Editable copy</b>A zip with this card's source and its video (in a video folder, named after the player). Open it later with "Open a saved job" to make changes.</div></div>
       <div class="btns" style="margin-top:12px"><button id="pc_reset" class="ghost">Reset</button></div>
       <div class="status" id="pc_status"></div>
       <div class="prog" id="pc_prog" hidden><div class="prog-track"><div class="prog-fill" id="pc_progFill"></div></div><div class="prog-lbl" id="pc_progLbl"></div></div>
@@ -1444,11 +1453,131 @@ $('renderBatch').addEventListener('click', async ()=>{
 $('downloadZip').addEventListener('click', async ()=>{
   if(!batchResults.length || !window.JSZip) return;
   const zip = new JSZip(); batchResults.forEach(r=> zip.file(r.name, r.blob));
+  zip.file('source.json', jobSource('term', { zip: cleanName($('zipName').value || 'Flashcards'), batchText: $('batchText').value }));
   status('Building zip…');
   const blob = await zip.generateAsync({ type:'blob' });
   const name = cleanName($('zipName').value || 'Flashcards') + '.zip';
   if(await saveFile(name, blob)) status(`Saved ${name}.`);
 });
+
+/* ---------- saved jobs ----------
+   Every zip carries a source.json with the set's inputs (text, settings, images as data URLs; no video).
+   "Open a saved job" at the top of the panel reads a zip or the json and rebuilds the set. */
+const JOB_VERSION = 1;
+function jobSource(type, payload){
+  const team = settings(); if(team.logo === DEFAULT_LOGO){ team.logo = null; team.logoDefault = true; }
+  return JSON.stringify({ luceoQuizJob: JOB_VERSION, type, savedAt: new Date().toISOString(), note: 'Video clips are not saved in this file; re-add them after opening the job.', team, ...payload });
+}
+async function mediaDataUrl(m){
+  if(m.dataUrl) return m.dataUrl;
+  if(m.file) return m.dataUrl = await new Promise((res, rej)=>{ const r = new FileReader(); r.onload = ()=> res(r.result); r.onerror = rej; r.readAsDataURL(m.file); });
+  const c = document.createElement('canvas'); c.width = m.el.naturalWidth; c.height = m.el.naturalHeight; c.getContext('2d').drawImage(m.el, 0, 0);
+  return m.dataUrl = c.toDataURL('image/png');
+}
+async function mcSource(){
+  const d = mcData(); let media = null;
+  if(MC.media){ media = { kind: MC.media.kind, name: MC.media.name }; if(MC.media.kind === 'image') media.dataUrl = await mediaDataUrl(MC.media); }
+  return { ...d, media };
+}
+async function fileFromDataUrl(dataUrl, name){ const b = await (await fetch(dataUrl)).blob(); return new File([b], name || 'image.png', { type: b.type }); }
+function applyTeam(t){ if(!t) return; const s = { ...t }; if(s.logoDefault) s.logo = DEFAULT_LOGO; applySettings(s); if(typeof updateSums === 'function') updateSums(); }
+async function openJob(f){
+  let text, zipObj = null;
+  try{
+    if(/\.zip$/i.test(f.name) || /zip/.test(f.type)){
+      if(!window.JSZip){ status('Zip support failed to load. Open the source.json from inside the zip instead.', true); return; }
+      zipObj = await JSZip.loadAsync(f);
+      const entry = zipObj.file('source.json') || zipObj.file(/(^|\/)source\.json$/)[0];
+      if(!entry){ status('That zip was not saved by this builder, or it predates saved jobs: there is no source.json inside it.', true); return; }
+      text = await entry.async('string');
+    } else text = await f.text();
+  } catch(e){ status('That file could not be read.', true); return; }
+  let j = null; try{ j = JSON.parse(text); }catch(e){ j = parseDraftText(text); }
+  if(j && !j.luceoQuizJob && (j.terminology || j.multiple_choice || j.personnel)){ setView('import'); loadDraft(text, f.name); return; }
+  if(!j || !j.luceoQuizJob){ status('That is not a saved job. Open a zip the builder exported, or the source.json inside one.', true); return; }
+  applyTeam(j.team);
+  if(j.type === 'mc') await restoreMC(j);
+  else if(j.type === 'film') restoreFilm(j);
+  else if(j.type === 'term') restoreTerm(j);
+  else if(j.type === 'import') restoreImport(j);
+  else if(j.type === 'personnel') await restorePersonnel(j, zipObj);
+  else status('That job type is not supported by this version of the builder.', true);
+}
+$('jobOpen').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if(f) await openJob(f); });
+function mcFill(c){
+  $('mcName').value = c.name || ''; $('mcQuestion').value = c.question || ''; $('mcPrompt').value = c.prompt || '';
+  LETTERS.forEach((k, i) => { $('opt' + k).value = (c.opts || [])[i] || ''; });
+  const r = document.querySelector(`input[name=correct][value=${c.correct}]`); if(r) r.checked = true;
+  $('mcFx').value = Math.round((c.fx ?? .5) * 100); $('mcFy').value = Math.round((c.fy ?? .5) * 100);
+  $('mcStart').value = c.start || 0; $('mcEnd').value = c.end || 0; MC.cache = null; schedule();
+}
+async function restoreMC(j){
+  const cards = (j.cards || []).filter(Boolean);
+  if(!cards.length){ status('That job has no cards in it.', true); return; }
+  setType('mc'); setView('preview'); MC.set = []; renderSet(); clearMedia();
+  MC.pending = cards.slice(); MC.restoreTotal = cards.length; MC.restoreVideos = 0;
+  status(`Opening a saved Multiple choice job with ${cards.length} card${cards.length === 1 ? '' : 's'}…`);
+  await mcRestoreContinue();
+}
+async function mcRestoreContinue(){
+  if(!MC.pending || !MC.pending.length){
+    if(MC.restoreTotal){ const n = MC.restoreTotal; MC.restoreTotal = 0; status(`Job reopened: ${MC.set.length} of ${n} card${n === 1 ? '' : 's'} back in the set. Edit any card, add it again to replace it, then save the zips.`); renderSet(); }
+    return;
+  }
+  while(MC.pending.length){
+    const c = MC.pending[0];
+    if(c.media && c.media.kind === 'video'){
+      MC.pending.shift(); clearMedia(); mcFill(c); MC.pendingTrim = { start: c.start || 0, end: c.end || 0 };
+      const done = MC.restoreTotal - MC.pending.length;
+      status(`Card ${done} of ${MC.restoreTotal} (${c.name}) used a video clip, ${c.media.name}. Choose that clip under Media, check the trim, then press Add to set to continue.`, true);
+      return;
+    }
+    MC.pending.shift(); clearMedia(); mcFill(c);
+    if(c.media && c.media.dataUrl){ try{ await loadMedia(await fileFromDataUrl(c.media.dataUrl, c.media.name)); }catch(e){} }
+    if(!(await mcAddCurrent())){ status(`Card ${c.name} could not be rebuilt; fix it and press Add to set to continue.`, true); return; }
+  }
+  await mcRestoreContinue();
+}
+function restoreFilm(j){
+  const cards = (j.cards || []).filter(Boolean);
+  if(!cards.length){ status('That job has no cards in it.', true); return; }
+  setType('film'); setView('preview'); FS.set = []; fsRenderSet(); if(j.zip) $('fsZip').value = j.zip;
+  FS.pending = cards.slice(); FS.restoreTotal = cards.length;
+  fsRestoreContinue();
+}
+function fsRestoreContinue(){
+  if(!FS.pending || !FS.pending.length){
+    if(FS.restoreTotal){ const n = FS.restoreTotal; FS.restoreTotal = 0; status(`Job reopened: all ${n} card${n === 1 ? '' : 's'} back in the set. Save the zip when you are done.`); }
+    return;
+  }
+  const c = FS.pending.shift(), done = FS.restoreTotal - FS.pending.length;
+  fsClearMedia(); $('fsName').value = c.name || ''; $('fsQuestion').value = c.question || ''; $('fsHold').value = c.hold || 5;
+  FS.pendingTimes = { start: c.start || 0, pause: c.pause || 0 }; FS.cache = null; schedule();
+  status(`Card ${done} of ${FS.restoreTotal} (${c.name}): choose the clip${c.clip ? ' ' + c.clip : ''}, check the start and pause points, then press Add to set to continue.`, true);
+}
+function restoreTerm(j){
+  setType('term'); setTab(true); setView('preview');
+  if(j.zip) $('zipName').value = j.zip; $('batchText').value = j.batchText || '';
+  $('renderBatch').click();
+}
+async function restorePersonnel(j, zipObj){
+  setType('personnel'); setView('preview');
+  let api; try{ api = await personnelApi(); }catch(e){ status('The Personnel builder didn\'t load. Try again.', true); return; }
+  let file = null, note = '';
+  if(j.video){
+    const entry = zipObj && zipObj.file(j.video.file);
+    if(entry){ try{ file = new File([await entry.async('blob')], j.video.name || j.video.file.split('/').pop(), { type: j.video.type || '' }); }catch(e){} }
+    note = file ? ' Its video is attached again.' : ` Its video is in the zip at ${j.video.file}; open the zip itself to attach it automatically, or choose that file under Video.`;
+  }
+  api.openJob(j.card || {}, file);
+  status(`Card reopened: ${(j.card && j.card.name) || 'player'}.${note}`);
+}
+function restoreImport(j){
+  setView('import');
+  IMP.items = Array.isArray(j.items) ? j.items : []; IMP.summary = j.summary || ''; IMP.skipped = j.skipped || []; IMP.source = j.source || '';
+  saveImportDraft(); renderImportReview();
+  impStatus(`Job reopened: ${IMP.items.length} drafted card${IMP.items.length === 1 ? '' : 's'}. Review them, then build the zips.`);
+}
 
 /* ---------- status ---------- */
 function status(msg, err){ const el=$('status'); el.textContent = msg || ''; el.classList.toggle('err', !!err); }
@@ -1673,11 +1802,13 @@ function clearMedia(){
   $('mcClearMedia').classList.add('hidden'); $('trimRow').classList.add('hidden');
   schedule();
 }
-function loadMedia(f){
+function loadMedia(f){ return new Promise(resolve => {
   const url = URL.createObjectURL(f);
   const done = (media, info)=>{
     if(MC.media){ if(MC.media.kind === 'video') MC.media.el.pause(); URL.revokeObjectURL(MC.media.url); }
-    MC.media = media; MC.cache = null;
+    media.file = f; MC.media = media; MC.cache = null;
+    if(media.kind === 'video' && MC.pendingTrim){ $('mcStart').value = MC.pendingTrim.start; $('mcEnd').value = MC.pendingTrim.end; MC.pendingTrim = null; }
+    resolve(true);
     $('mediaInfo').textContent = info; $('mcClearMedia').classList.remove('hidden');
     $('trimRow').classList.toggle('hidden', media.kind !== 'video');
     status(''); schedule();
@@ -1689,14 +1820,14 @@ function loadMedia(f){
       $('mcStart').value = 0; $('mcEnd').value = +v.duration.toFixed(1);
       done({ kind:'video', el:v, url, name:f.name, duration:v.duration, id:Date.now() }, `${f.name} · ${v.duration.toFixed(1)}s clip`);
     };
-    v.onerror = ()=>{ URL.revokeObjectURL(url); status('That clip could not be read. Try an MP4 (H.264) file.', true); };
+    v.onerror = ()=>{ URL.revokeObjectURL(url); status('That clip could not be read. Try an MP4 (H.264) file.', true); resolve(false); };
   } else {
     const img = new Image();
     img.onload = ()=> done({ kind:'image', el:img, url, name:f.name, id:Date.now() }, `${f.name} · image`);
-    img.onerror = ()=>{ URL.revokeObjectURL(url); status('That image could not be read. Try a PNG, JPG, or WebP.', true); };
+    img.onerror = ()=>{ URL.revokeObjectURL(url); status('That image could not be read. Try a PNG, JPG, or WebP.', true); resolve(false); };
     img.src = url;
   }
-}
+}); }
 $('mcMedia').addEventListener('change', e=>{ const f = e.target.files[0]; if(f) loadMedia(f); });
 $('mcClearMedia').addEventListener('click', clearMedia);
 ['mcName','mcQuestion','mcPrompt','optA','optB','optC','mcFx','mcFy','mcStart','mcEnd'].forEach(id=> $(id).addEventListener('input', schedule));
@@ -1800,24 +1931,27 @@ function nextCardName(){
   let n = 1; while(used.has(`card_${n}`)) n++;
   return `CARD_${n}`;
 }
-$('mcAdd').addEventListener('click', async ()=>{
-  if(MC.busy) return;
+async function mcAddCurrent(){
+  if(MC.busy) return false;
   if(!$('mcName').value.trim()){ $('mcName').value = nextCardName(); MC.cache = null; }
   const d = mcData();
-  if(!d.correct){ status('Pick the correct answer first. It decides which zip the card goes in.', true); return; }
-  setBusy(true);
+  if(!d.correct){ status('Pick the correct answer first. It decides which zip the card goes in.', true); return false; }
+  setBusy(true); let ok = false;
   try{
+    const src = await mcSource();
     const out = await buildMCCard();
-    const item = { base: d.name, fname: d.name + out.ext, answer: d.correct, blob: out.blob, thumb: out.thumb, video: out.ext !== '.png', clipped: out.clipped };
+    const item = { base: d.name, fname: d.name + out.ext, answer: d.correct, blob: out.blob, thumb: out.thumb, video: out.ext !== '.png', clipped: out.clipped, src };
     const i = MC.set.findIndex(x => x.base.toLowerCase() === d.name.toLowerCase());
     let msg;
     if(i > -1){ const was = MC.set[i].answer; MC.set[i] = item; msg = `Replaced ${item.fname}` + (was !== d.correct ? `, moved from Answer ${was} to Answer ${d.correct}.` : ` in Answer ${d.correct}.`); }
     else { MC.set.push(item); msg = `Added ${item.fname} to Answer ${d.correct}.`; }
-    renderSet();
+    renderSet(); ok = true;
     status(msg + (out.clipped ? ' It is too long to fit; shorten it.' : ''), out.clipped);
   } catch(e){ status(e.message || 'The card could not be made.', true); }
   finally{ setBusy(false); }
-});
+  return ok;
+}
+$('mcAdd').addEventListener('click', async ()=>{ if(await mcAddCurrent()) mcRestoreContinue(); });
 function renderSet(){
   const counts = LETTERS.map(k => MC.set.filter(x => x.answer === k).length);
   const row = $('setCounts'); row.innerHTML = '';
@@ -1902,6 +2036,7 @@ async function saveZips(letters){
       status(`Building ${name}…`);
       const zip = new JSZip();
       items.forEach(x => zip.file(x.fname, x.blob, { compression: x.video ? 'STORE' : 'DEFLATE' }));
+      zip.file('source.json', jobSource('mc', { cards: MC.set.map(x => x.src).filter(Boolean) }));
       const blob = await zip.generateAsync({ type:'blob' });
       status(`Saving ${name}…`);
       const r = await saveOnce(name, blob);
@@ -2065,6 +2200,7 @@ function fsLoadMedia(f){
     if(FS.media){ FS.media.el.pause(); URL.revokeObjectURL(FS.media.url); }
     FS.media = { el:v, url, name:f.name, duration:v.duration, id:Date.now() }; FS.cache = null; FS.holdAt = 0;
     $('fsStart').max = v.duration.toFixed(2); $('fsStart').value = 0; $('fsPause').max = v.duration.toFixed(2); $('fsPause').value = Math.min(v.duration, Math.max(0.5, v.duration/2)).toFixed(2);
+    if(FS.pendingTimes){ $('fsStart').value = Math.min(v.duration, FS.pendingTimes.start).toFixed(2); $('fsPause').value = Math.min(v.duration, FS.pendingTimes.pause).toFixed(2); FS.pendingTimes = null; }
     $('fsMediaInfo').textContent = `${f.name} · ${v.duration.toFixed(1)}s clip`; $('fsClearMedia').classList.remove('hidden'); $('fsTimeRow').classList.remove('hidden');
     status(''); schedule();
   };
@@ -2183,10 +2319,10 @@ $('fsAdd').addEventListener('click', async ()=>{
   fsBusy(true);
   try{
     const out = await fsBuild(), d = fsData();
-    const item = { base: d.name, fname: d.name + out.ext, blob: out.blob, thumb: out.thumb, question: d.question };
+    const item = { base: d.name, fname: d.name + out.ext, blob: out.blob, thumb: out.thumb, question: d.question, src: { ...d, clip: FS.media ? FS.media.name : '' } };
     const i = FS.set.findIndex(x => x.base.toLowerCase() === d.name.toLowerCase());
     if(i > -1){ FS.set[i] = item; status(`Replaced ${item.fname} in the set.`); } else { FS.set.push(item); status(`Added ${item.fname} to the set.`); }
-    fsRenderSet();
+    fsRenderSet(); fsRestoreContinue();
   } catch(e){ status(e.message || 'The card could not be made.', true); }
   finally{ fsBusy(false); }
 });
@@ -2226,6 +2362,7 @@ $('fsZipDl').addEventListener('click', async ()=>{
     const name = cleanName($('fsZip').value || 'Film Study') + '.zip';
     status(`Building ${name}…`);
     const zip = new JSZip(); FS.set.forEach(x => zip.file(x.fname, x.blob, { compression:'STORE' }));
+    zip.file('source.json', jobSource('film', { zip: cleanName($('fsZip').value || 'Film Study'), cards: FS.set.map(x => x.src).filter(Boolean) }));
     const blob = await zip.generateAsync({ type:'blob' });
     if(await saveFile(name, blob)) status(`Saved ${name}.`);
   } finally{ fsBusy(false); }
@@ -2831,7 +2968,7 @@ async function runExport(kind){
   try{
     const term = inc.filter(i => i.type === 'term'), mc = inc.filter(i => i.type === 'mc'), pers = inc.filter(i => i.type === 'pers');
     const termZip = cleanName($('impTermZip').value || 'Terminology'), persZip = cleanName($('impPersZip').value || 'Personnel');
-    const gen = z => z.generateAsync({ type:'blob' });
+    const gen = z => { z.file('source.json', jobSource('import', { items: IMP.items, summary: IMP.summary, skipped: IMP.skipped, source: IMP.source })); return z.generateAsync({ type:'blob' }); };
     if(kind === 'term'){
       const z = new JSZip(); await addTermMC(z, term, s, () => ''); if(await saveFile(termZip + '.zip', await gen(z))) saved.push(termZip + '.zip');
     } else if(kind === 'mc'){
@@ -3386,14 +3523,31 @@ restoreImportDraft(); renderImportReview(); renderImportFiles();
     }
     stopPlayback(); status.textContent = "Video error: " + reason + ". If this is inside the Claude viewer, open the downloaded builder file in your browser instead.";
   });
-  $("#pc_videofile").addEventListener("change", function(ev){
-    var f = ev.target.files && ev.target.files[0]; if (!f) return;
+  function loadVideoFile(f){
     if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl);
     videoObjectUrl = URL.createObjectURL(f); videoFile = f; videoDataUrl = "";
     videoBox.classList.remove("playing"); vidEl.controls = false;
     render();
     $("#pc_videoname").textContent = "Loaded: " + f.name + " (" + (f.size / 1048576).toFixed(1) + " MB)";
-    status.textContent = "Video loaded. Video files are not saved between visits; re-upload after reloading.";
+    status.textContent = "Video loaded. Video files are not saved between visits; re-upload after reloading, or use Save card to keep it with the card.";
+  }
+  $("#pc_videofile").addEventListener("change", function(ev){ var f = ev.target.files && ev.target.files[0]; if (f) loadVideoFile(f); });
+  // Save card: a zip with source.json (the card state) and the video under video/<player>.<ext>
+  async function buildJob(){
+    if (!window.JSZip) throw new Error("Zip support did not load.");
+    var z = new JSZip(), card = JSON.parse(JSON.stringify(state)), video = null;
+    if (videoFile) {
+      var ext = (videoFile.name.match(/\.[a-z0-9]+$/i) || [".mp4"])[0].toLowerCase();
+      video = { file: "video/" + slug(state.name || "player") + ext, name: videoFile.name, type: videoFile.type || "" };
+      z.file(video.file, videoFile, { compression: "STORE" });
+    }
+    z.file("source.json", JSON.stringify({ luceoQuizJob: 1, type: "personnel", savedAt: new Date().toISOString(), card: card, video: video }));
+    return { filename: "player-card-" + slug(state.name) + "-source.zip", blob: await z.generateAsync({ type: "blob" }) };
+  }
+  $("#pc_saveJob").addEventListener("click", async function(){
+    status.textContent = "Building the card file…";
+    try { var j = await buildJob(); status.textContent = await saveBlob(j.blob, j.filename); }
+    catch(e){ status.textContent = "Could not save the card: " + (e && e.message || e); }
   });
   $("#pc_clearvideo").addEventListener("click", function(){
     if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl); videoObjectUrl = ""; videoFile = null; videoDataUrl = "";
@@ -3756,7 +3910,9 @@ restoreImportDraft(); renderImportReview(); renderImportFiles();
   window.__pcb = {
     getState: function(){ return JSON.parse(JSON.stringify(state)); },
     load: function(obj){ state = Object.assign({}, DEFAULTS, obj || {}); persist(); syncInputs(); render(); },
-    exportBlob: function(which, quiz){ return exportPNG(which, true, !!quiz, true); }
+    exportBlob: function(which, quiz){ return exportPNG(which, true, !!quiz, true); },
+    saveJob: function(){ return buildJob(); },
+    openJob: function(card, file){ state = Object.assign({}, DEFAULTS, card || {}); persist(); syncInputs(); render(); if (file) loadVideoFile(file); }
   };
   syncInputs(); render(); fit();
   openGroup(visibleGroups()[0]);

@@ -515,6 +515,7 @@ fieldset.hidden{display:none}
       <div class="opt"><button id="exportMp4">MP4</button><div class="d"><b>Study material</b>Shows the front card for 5 seconds, then flips to the back. Upload to a Concept for coaches to record over.</div></div>
       <div class="opt"><button id="exportQuizFront">Quiz front</button><div class="d"><b>Quiz card (front)</b>Silhouette, no identity. Upload to a Concept with the player's name as the title.</div></div>
       <div class="opt"><button id="exportQuizBack">Quiz back</button><div class="d"><b>Quiz card (back)</b>Silhouette, no identity or stats. Tendencies only.</div></div>
+      <div class="opt"><button id="saveJob">Save card</button><div class="d"><b>Editable copy</b>A zip with this card's source and its video (in a video folder, named after the player). Open it later with "Open a saved job" to make changes.</div></div>
       <div class="btns" style="margin-top:12px"><button id="reset" class="ghost">Reset</button></div>
       <div class="status" id="status"></div>
       <div class="prog" id="prog" hidden><div class="prog-track"><div class="prog-fill" id="progFill"></div></div><div class="prog-lbl" id="progLbl"></div></div>
@@ -1138,14 +1139,31 @@ fieldset.hidden{display:none}
     }
     stopPlayback(); status.textContent = "Video error: " + reason + ". If this is inside the Claude viewer, open the downloaded builder file in your browser instead.";
   });
-  $("#videofile").addEventListener("change", function(ev){
-    var f = ev.target.files && ev.target.files[0]; if (!f) return;
+  function loadVideoFile(f){
     if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl);
     videoObjectUrl = URL.createObjectURL(f); videoFile = f; videoDataUrl = "";
     videoBox.classList.remove("playing"); vidEl.controls = false;
     render();
     $("#videoname").textContent = "Loaded: " + f.name + " (" + (f.size / 1048576).toFixed(1) + " MB)";
-    status.textContent = "Video loaded. Video files are not saved between visits; re-upload after reloading.";
+    status.textContent = "Video loaded. Video files are not saved between visits; re-upload after reloading, or use Save card to keep it with the card.";
+  }
+  $("#videofile").addEventListener("change", function(ev){ var f = ev.target.files && ev.target.files[0]; if (f) loadVideoFile(f); });
+  // Save card: a zip with source.json (the card state) and the video under video/<player>.<ext>
+  async function buildJob(){
+    if (!window.JSZip) throw new Error("Zip support did not load.");
+    var z = new JSZip(), card = JSON.parse(JSON.stringify(state)), video = null;
+    if (videoFile) {
+      var ext = (videoFile.name.match(/\.[a-z0-9]+$/i) || [".mp4"])[0].toLowerCase();
+      video = { file: "video/" + slug(state.name || "player") + ext, name: videoFile.name, type: videoFile.type || "" };
+      z.file(video.file, videoFile, { compression: "STORE" });
+    }
+    z.file("source.json", JSON.stringify({ luceoQuizJob: 1, type: "personnel", savedAt: new Date().toISOString(), card: card, video: video }));
+    return { filename: "player-card-" + slug(state.name) + "-source.zip", blob: await z.generateAsync({ type: "blob" }) };
+  }
+  $("#saveJob").addEventListener("click", async function(){
+    status.textContent = "Building the card file…";
+    try { var j = await buildJob(); status.textContent = await saveBlob(j.blob, j.filename); }
+    catch(e){ status.textContent = "Could not save the card: " + (e && e.message || e); }
   });
   $("#clearvideo").addEventListener("click", function(){
     if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl); videoObjectUrl = ""; videoFile = null; videoDataUrl = "";
